@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>E2EE Chat App with Eye Movement Biometrics</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
+</head>
+<body>
+    <nav class="nav-container">
+        <a href="/" class="logo">
+            <div class="logo-icon">
+                <i class="fa-solid fa-eye-slash"></i>
+            </div>
+            <span>IrisCrypt</span>
+        </a>
+        <div class="nav-links">
+            <a href="/" class="nav-btn">Home</a>
+            <a href="/login" class="nav-btn">Login</a>
+            <a href="/register" class="nav-btn primary">Get Started</a>
+        </div>
+    </nav>
+
+    <main class="hero-section">
+        <div class="hero-text">
+            <h1>Zero-Knowledge Chat Protected by <span>Eye Biometrics</span></h1>
+            <p>
+                IrisCrypt combines client-side hybrid encryption (AES-256 & RSA-2048) with real-time biometric eye-gaze tracking. Secure your conversations with a password *and* a secret sequence of eye movements (looking LEFT, RIGHT, UP, or BLINKING) tracked via your webcam.
+            </p>
+            
+            <div class="feature-tag-list">
+                <div class="feature-tag">
+                    <i class="fa-solid fa-lock"></i>
+                    <span>AES-256 & RSA E2EE</span>
+                </div>
+                <div class="feature-tag">
+                    <i class="fa-solid fa-eye"></i>
+                    <span>MediaPipe Eye Tracking</span>
+                </div>
+                <div class="feature-tag">
+                    <i class="fa-solid fa-shield-halved"></i>
+                    <span>2-Factor Biometric Auth</span>
+                </div>
+                <div class="feature-tag">
+                    <i class="fa-solid fa-circle-nodes"></i>
+                    <span>WebSocket Real-Time Chat</span>
+                </div>
+            </div>
+
+            <div style="display: flex; gap: 1rem;">
+                <a href="/register" class="nav-btn primary" style="padding: 0.8rem 2rem; font-size: 1.1rem; display: inline-flex; align-items: center; gap: 0.75rem;">
+                    <span>Create Free Account</span>
+                    <i class="fa-solid fa-arrow-right"></i>
+                </a>
+                <a href="/login" class="nav-btn" style="border: 1px solid var(--border-color); padding: 0.8rem 2rem; border-radius: 8px; font-weight: 600;">
+                    Sign In
+                </a>
+            </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
+            <div class="glass-panel" style="padding: 2.5rem; display: flex; flex-direction: column; align-items: center; gap: 1.5rem; max-width: 400px; width: 100%;">
+                <h3 style="font-family: 'Space Grotesk', sans-serif; text-align: center; font-size: 1.25rem;">Biometric Pattern Demo</h3>
+                
+                <div class="calibration-demo-grid">
+                    <div class="calibration-demo-cell" id="demo-up">UP</div>
+                    <div class="calibration-demo-cell"></div>
+                    <div class="calibration-demo-cell"></div>
+                    <div class="calibration-demo-cell" id="demo-left">LEFT</div>
+                    <div class="calibration-demo-cell" id="demo-center">CENTER</div>
+                    <div class="calibration-demo-cell" id="demo-right">RIGHT</div>
+                    <div class="calibration-demo-cell"></div>
+                    <div class="calibration-demo-cell"></div>
+                    <div class="calibration-demo-cell" id="demo-blink">BLINK</div>
+                    
+                    <div class="demo-dot" id="demo-dot"></div>
+                </div>
+
+                <div style="text-align: center;">
+                    <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.25rem;">Detected Eye Movement Sequence:</div>
+                    <div id="demo-sequence" class="sequence-display" style="justify-content: center;">
+                        <!-- dynamic badges will load here -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script src="/static/js/app.js"></script>
+    <script>
+        // Animate the landing page biometric demo grid
+        const path = [
+            { cell: 'demo-center', top: '50%', left: '50%', label: 'CENTER' },
+            { cell: 'demo-left', top: '50%', left: '16.6%', label: 'LEFT' },
+            { cell: 'demo-right', top: '50%', left: '83.3%', label: 'RIGHT' },
+            { cell: 'demo-up', top: '16.6%', left: '16.6%', label: 'UP' },
+            { cell: 'demo-blink', top: '83.3%', left: '83.3%', label: 'BLINK' },
+            { cell: 'demo-center', top: '50%', left: '50%', label: 'CENTER' }
+        ];
+
+        let index = 0;
+        const sequenceContainer = $('#demo-sequence');
+        const demoDot = $('#demo-dot');
+
+        function nextDemoStep() {
+            $('.calibration-demo-cell').removeClass('active');
+            const step = path[index];
+            
+            // Move dot
+            demoDot.css({
+                top: step.top,
+                left: step.left
+            });
+
+            // Highlight cell
+            $(`#${step.cell}`).addClass('active');
+
+            // Add badge to sequence
+            if (index === 0) {
+                sequenceContainer.empty();
+            }
+            
+            const isBlink = step.label === 'BLINK';
+            const badgeClass = isBlink ? 'sequence-badge blink' : 'sequence-badge';
+            const icon = isBlink ? 'fa-eye-slash' : 'fa-arrow-pointer';
+            
+            sequenceContainer.append(`
+                <span class="${badgeClass}">
+                    <i class="fas ${icon}"></i>
+                    ${step.label}
+                </span>
+            `);
+
+            index = (index + 1) % path.length;
+            setTimeout(nextDemoStep, 1500);
+        }
+
+        $(document).ready(() => {
+            // Redirect if already logged in
+            if (localStorage.getItem("access_token")) {
+                window.location.href = "/chat";
+            }
+            nextDemoStep();
+        });
+    </script>
+</body>
+</html>

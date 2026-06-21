@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register - IrisCrypt</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
+</head>
+<body>
+    <nav class="nav-container">
+        <a href="/" class="logo">
+            <div class="logo-icon">
+                <i class="fa-solid fa-eye-slash"></i>
+            </div>
+            <span>IrisCrypt</span>
+        </a>
+    </nav>
+
+    <main class="main-wrapper">
+        <div class="auth-card glass-panel">
+            <div class="auth-header">
+                <h2>Create Account</h2>
+                <p>Register to start exchanging end-to-end encrypted messages.</p>
+            </div>
+
+            <form id="register-form">
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" class="form-input" placeholder="e.g. alice123" required autocomplete="username">
+                </div>
+                
+                <div class="form-group">
+                    <label for="email">Email Address</label>
+                    <input type="email" id="email" class="form-input" placeholder="alice@example.com" required autocomplete="email">
+                </div>
+
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" class="form-input" placeholder="Minimum 8 characters" required autocomplete="new-password">
+                </div>
+
+                <div id="keygen-indicator" style="display: none; background: rgba(0,240,255,0.05); border: 1px dashed var(--color-primary); padding: 0.8rem; border-radius: 8px; margin: 1rem 0; text-align: center; font-size: 0.85rem; color: var(--color-primary);">
+                    <i class="fas fa-spinner fa-spin" style="margin-right: 0.5rem;"></i>
+                    <span>Generating secure RSA-2048 keys locally in your browser...</span>
+                </div>
+
+                <button type="submit" id="submit-btn" class="submit-btn">Register</button>
+            </form>
+
+            <div class="auth-footer">
+                Already have an account? <a href="/login">Login here</a>
+            </div>
+        </div>
+    </main>
+
+    <script src="/static/js/app.js"></script>
+    <script>
+        $(document).ready(() => {
+            if (localStorage.getItem("access_token")) {
+                window.location.href = "/chat";
+            }
+
+            $('#register-form').on('submit', async function(e) {
+                e.preventDefault();
+                const username = $('#username').val().trim();
+                const email = $('#email').val().trim();
+                const password = $('#password').val();
+
+                if (password.length < 8) {
+                    showToast("Password must be at least 8 characters", "error");
+                    return;
+                }
+
+                // Show keygen indicator and disable button
+                $('#keygen-indicator').fadeIn();
+                $('#submit-btn').prop('disabled', true);
+
+                try {
+                    // 1. Generate RSA Key Pair locally (takes <100ms)
+                    const keyPair = await generateRSAKeyPair();
+                    
+                    // Save Private Key locally (Zero-Knowledge)
+                    localStorage.setItem(`private_key_${username}`, keyPair.privateKeyPem);
+                    
+                    // Update indicator
+                    $('#keygen-indicator span').text("RSA keys successfully created! Submitting registration...");
+
+                    // 2. Submit credentials and Public Key to Backend
+                    const response = await apiRequest("/api/auth/register", {
+                        method: "POST",
+                        body: {
+                            username: username,
+                            email: email,
+                            password: password,
+                            public_key: keyPair.publicKeyPem
+                        }
+                    });
+
+                    if (response.ok) {
+                        showToast("Registration successful!", "success");
+                        
+                        // 3. Perform password authentication to get temporary eye enrollment session token
+                        const loginResp = await apiRequest("/api/auth/login-phase1", {
+                            method: "POST",
+                            body: {
+                                username: username,
+                                password: password
+                            }
+                        });
+                        
+                        if (loginResp.ok) {
+                            const loginData = await loginResp.json();
+                            // Save user identity and temporary session token
+                            localStorage.setItem("temp_token", loginData.temp_token);
+                            localStorage.setItem("username", username);
+                            
+                            // Redirect to Eye Enrollment Page
+                            setTimeout(() => {
+                                window.location.href = "/enroll";
+                            }, 1000);
+                        } else {
+                            window.location.href = "/login";
+                        }
+                    } else {
+                        const err = await response.json();
+                        showToast(err.detail || "Registration failed", "error");
+                        $('#keygen-indicator').fadeOut();
+                        $('#submit-btn').prop('disabled', false);
+                    }
+                } catch (error) {
+                    console.error("Registration submit error:", error);
+                    showToast("An error occurred during registration", "error");
+                    $('#keygen-indicator').fadeOut();
+                    $('#submit-btn').prop('disabled', false);
+                }
+            });
+        });
+    </script>
+</body>
+</html>

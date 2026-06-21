@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Biometric Enrollment - IrisCrypt</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
+</head>
+<body>
+    <nav class="nav-container">
+        <a href="/" class="logo">
+            <div class="logo-icon">
+                <i class="fa-solid fa-eye-slash"></i>
+            </div>
+            <span>IrisCrypt</span>
+        </a>
+        <div class="nav-links">
+            <span id="user-display" style="font-size: 0.95rem; font-weight: 500;"></span>
+        </div>
+    </nav>
+
+    <main class="main-wrapper">
+        <div class="glass-panel" style="width: 100%; max-width: 600px; padding: 2.5rem;">
+            <div class="auth-header">
+                <h2>Biometric Enrollment</h2>
+                <p>Record your secret eye gesture sequence. This acts as your biometric second factor.</p>
+            </div>
+
+            <div class="biometric-container">
+                <div class="camera-preview-wrapper">
+                    <!-- Standard video tag to capture stream -->
+                    <video id="webcam" autoplay playsinline style="display: none;"></video>
+                    <!-- Img tag showing annotated feedback from backend -->
+                    <img id="annotated-preview" class="camera-preview-img no-mirror" src="" alt="Camera preview feed">
+                    
+                    <div class="scanner-overlay" id="scanner-overlay">
+                        <div class="scan-box">
+                            <div class="scan-line"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="width: 100%; text-align: center;">
+                    <div style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 0.5rem;">Current Gesture Sequence:</div>
+                    <div id="sequence-recorder" class="sequence-display" style="justify-content: center;">
+                        <span style="color: var(--text-muted); font-style: italic; font-size: 0.9rem;">Perform eye movements to record...</span>
+                    </div>
+                    
+                    <div style="display: flex; gap: 1rem; justify-content: center; margin-top: 1rem;">
+                        <button id="clear-seq-btn" class="nav-btn" style="border: 1px solid var(--border-color); border-radius: 8px;">
+                            <i class="fas fa-trash-can" style="margin-right: 0.5rem;"></i> Clear Sequence
+                        </button>
+                        <button id="save-template-btn" class="submit-btn" style="margin: 0; width: auto; padding: 0.6rem 1.5rem;" disabled>
+                            <i class="fas fa-fingerprint" style="margin-right: 0.5rem;"></i> Save Biometric Password
+                        </button>
+                    </div>
+                </div>
+
+                <div class="instructions-panel">
+                    <h4><i class="fas fa-circle-info"></i> How to Enroll</h4>
+                    <ol>
+                        <li>Allow webcam access. Center your face in the tracking frame.</li>
+                        <li>Look steadily at the screen. Verify that gaze tracking text matches your actions.</li>
+                        <li>Perform your secret eye sequence (e.g. look LEFT, look RIGHT, look UP, BLINK).</li>
+                        <li>Your sequence will be recorded below. (Exactly 4 movements required, excluding CENTER transitions).</li>
+                        <li>Click "Save Biometric Password" once satisfied.</li>
+                    </ol>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Hidden canvas for capturing video frames -->
+    <canvas id="capture-canvas" style="display: none;"></canvas>
+
+    <script src="/static/js/app.js"></script>
+    <script>
+        $(document).ready(() => {
+            const tempToken = localStorage.getItem("temp_token");
+            const username = localStorage.getItem("username");
+            
+            if (!tempToken || !username) {
+                showToast("Session expired. Please login again.", "error");
+                setTimeout(() => { window.location.href = "/login"; }, 1500);
+                return;
+            }
+
+            $('#user-display').html(`<i class="fas fa-user-shield" style="margin-right: 0.5rem; color: var(--color-primary);"></i> Enrolling: ${username}`);
+
+            const video = document.getElementById('webcam');
+            const canvas = document.getElementById('capture-canvas');
+            const context = canvas.getContext('2d');
+            const preview = document.getElementById('annotated-preview');
+            
+            let ws = null;
+            let stream = null;
+            let captureInterval = null;
+            let recordedSequence = [];
+            let lastStableState = null;
+
+            // Request camera permission
+            async function startWebcam() {
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: { width: 400, height: 300, facingMode: "user" }
+                    });
+                    video.srcObject = stream;
+                    video.play();
+                    
+                    // Once video starts playing, connect WebSocket
+                    video.onloadedmetadata = () => {
+                        canvas.width = video.videoWidth;
+                        canvas.height = video.videoHeight;
+                        connectWebSocket();
+                    };
+                } catch (error) {
+                    console.error("Camera access failed:", error);
+                    showToast("Webcam access denied. Please grant camera permissions.", "error");
+                }
+            }
+
+            function connectWebSocket() {
+                // Determine websocket protocol
+                const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const wsUrl = `${wsProtocol}//${window.location.host}/api/eye-enroll/gaze-stream?token=${tempToken}`;
+                
+                ws = new WebSocket(wsUrl);
+
+                ws.onopen = () => {
+                    console.log("Gaze stream socket opened.");
+                    // Start streaming frames
+                    startFrameCapture();
+                };
+
+                ws.onmessage = (event) => {
+                    const data = JSON.parse(event.data);
+                    
+                    if (data.frame) {
+                        preview.src = data.frame;
+                    }
+                    
+                    if (data.gaze) {
+                        handleGazeState(data.gaze);
+                    }
+                };
+
+                ws.onclose = (event) => {
+                    console.log("Gaze stream socket closed:", event.code);
+                    stopFrameCapture();
+                    if (event.code === 4003) {
+                        showToast("Authentication failed", "error");
+                    }
+                };
+
+                ws.onerror = (err) => {
+                    console.error("WebSocket error:", err);
+                };
+            }
+
+            function startFrameCapture() {
+                // Send frame at 10 FPS (100ms)
+                captureInterval = setInterval(() => {
+                    if (video.readyState === video.HAVE_ENOUGH_DATA && ws && ws.readyState === WebSocket.OPEN) {
+                        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                        const dataUrl = canvas.toDataURL('image/jpeg', 0.6); // Compress slightly
+                        ws.send(JSON.stringify({ frame: dataUrl }));
+                    }
+                }, 100);
+            }
+
+            function stopFrameCapture() {
+                if (captureInterval) {
+                    clearInterval(captureInterval);
+                    captureInterval = null;
+                }
+            }
+
+            // Capture patterns: Ignore CENTER, UNKNOWN, or duplicate items
+            function handleGazeState(state) {
+                if (recordedSequence.length >= 4) {
+                    return; // Enforce exactly 4 movements maximum
+                }
+                
+                if (state === "UNKNOWN" || state === "CENTER" || state === "CENTER_GAZE") {
+                    lastStableState = state;
+                    return;
+                }
+
+                // If state changes and is different from last recorded sequence item
+                if (state !== lastStableState) {
+                    const lastRecorded = recordedSequence[recordedSequence.length - 1];
+                    if (state !== lastRecorded) {
+                        recordedSequence.push(state);
+                        updateSequenceUI();
+                    }
+                    lastStableState = state;
+                }
+            }
+
+            function updateSequenceUI() {
+                const container = $('#sequence-recorder');
+                if (recordedSequence.length === 0) {
+                    container.html('<span style="color: var(--text-muted); font-style: italic; font-size: 0.9rem;">Perform eye movements to record...</span>');
+                    $('#save-template-btn').prop('disabled', true);
+                    return;
+                }
+
+                container.empty();
+                recordedSequence.forEach((step) => {
+                    const isBlink = step === 'BLINK';
+                    const badgeClass = isBlink ? 'sequence-badge blink' : 'sequence-badge';
+                    const icon = isBlink ? 'fa-eye-slash' : 'fa-arrow-pointer';
+                    container.append(`
+                        <span class="${badgeClass}">
+                            <i class="fas ${icon}"></i>
+                            ${step}
+                        </span>
+                    `);
+                });
+
+                // Enforce exact sequence length of 4 to enable save button
+                if (recordedSequence.length === 4) {
+                    $('#save-template-btn').prop('disabled', false);
+                } else {
+                    $('#save-template-btn').prop('disabled', true);
+                }
+            }
+
+            $('#clear-seq-btn').on('click', () => {
+                recordedSequence = [];
+                lastStableState = null;
+                updateSequenceUI();
+                showToast("Sequence cleared", "info");
+            });
+
+            $('#save-template-btn').on('click', async () => {
+                if (recordedSequence.length !== 4) {
+                    showToast("Sequence must contain exactly 4 gestures", "error");
+                    return;
+                }
+
+                try {
+                    // Send sequence template to backend
+                    const response = await apiRequest(`/api/eye-enroll/enroll?token=${tempToken}`, {
+                        method: "POST",
+                        body: {
+                            eye_sequence: recordedSequence
+                        }
+                    });
+
+                    if (response.ok) {
+                        showToast("Eye biometric pattern saved successfully!", "success");
+                        
+                        // Clean up camera before leaving
+                        stopCameraAndSocket();
+                        
+                        setTimeout(() => {
+                            window.location.href = "/login";
+                        }, 1500);
+                    } else {
+                        const err = await response.json();
+                        showToast(err.detail || "Failed to save template", "error");
+                    }
+                } catch (error) {
+                    console.error("Save template error:", error);
+                    showToast("Failed to save template due to error", "error");
+                }
+            });
+
+            function stopCameraAndSocket() {
+                stopFrameCapture();
+                if (ws) {
+                    ws.close();
+                }
+                if (stream) {
+                    stream.getTracks().forEach(track => track.stop());
+                }
+            }
+
+            // Clean up resources if page changes or closes
+            window.addEventListener('beforeunload', stopCameraAndSocket);
+
+            // Trigger webcam launch
+            startWebcam();
+        });
+    </script>
+</body>
+</html>

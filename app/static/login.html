@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - IrisCrypt</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
+</head>
+<body>
+    <nav class="nav-container">
+        <a href="/" class="logo">
+            <div class="logo-icon">
+                <i class="fa-solid fa-eye-slash"></i>
+            </div>
+            <span>IrisCrypt</span>
+        </a>
+    </nav>
+
+    <main class="main-wrapper">
+        <!-- Phase 1: Password Login Form Card -->
+        <div id="login-phase1-card" class="auth-card glass-panel">
+            <div class="auth-header">
+                <h2>Sign In</h2>
+                <p>Provide credentials to unlock Phase 1 authentication.</p>
+            </div>
+
+            <form id="login-form-phase1">
+                <div class="form-group">
+                    <label for="username">Username</label>
+                    <input type="text" id="username" class="form-input" placeholder="e.g. alice123" required autocomplete="username">
+                </div>
+
+                <div class="form-group">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" class="form-input" placeholder="••••••••" required autocomplete="current-password">
+                </div>
+
+                <button type="submit" class="submit-btn">Unlock Phase 1</button>
+            </form>
+
+            <div class="auth-footer">
+                Don't have an account? <a href="/register">Register here</a>
+            </div>
+        </div>
+
+        <!-- Phase 2: Eye Biometrics Verification Card -->
+        <div id="login-phase2-card" class="auth-card glass-panel" style="display: none; max-width: 600px; width: 100%;">
+            <div class="auth-header">
+                <h2>Biometric Verification</h2>
+                <p>Perform your enrolled eye gesture sequence to unlock access.</p>
+            </div>
+
+            <div class="biometric-container">
+                <div class="camera-preview-wrapper">
+                    <!-- Standard video tag to capture stream -->
+                    <video id="webcam" autoplay playsinline style="display: none;"></video>
+                    <!-- Img tag showing annotated feedback from backend -->
+                    <img id="annotated-preview" class="camera-preview-img no-mirror" src="" alt="Camera preview feed">
+                    
+                    <div class="scanner-overlay" id="scanner-overlay">
+                        <div class="scan-box">
+                            <div class="scan-line"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="width: 100%; text-align: center;">
+                    <div style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 0.5rem;">Detected Sequence:</div>
+                    <div id="sequence-recorder" class="sequence-display" style="justify-content: center;">
+                        <span style="color: var(--text-muted); font-style: italic; font-size: 0.9rem;">Perform eye movements to verify...</span>
+                    </div>
+                    
+                    <div style="display: flex; gap: 1rem; justify-content: center; margin-top: 1rem;">
+                        <button id="clear-seq-btn" class="nav-btn" style="border: 1px solid var(--border-color); border-radius: 8px;">
+                            <i class="fas fa-trash-can" style="margin-right: 0.5rem;"></i> Clear
+                        </button>
+                        <button id="verify-biometric-btn" class="submit-btn" style="margin: 0; width: auto; padding: 0.6rem 1.5rem;" disabled>
+                            <i class="fas fa-key" style="margin-right: 0.5rem;"></i> Unlock Vault
+                        </button>
+                    </div>
+                </div>
+
+                <div class="instructions-panel">
+                    <h4 style="color: var(--color-secondary);"><i class="fas fa-shield-halved"></i> Biometric Shield</h4>
+                    <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.4;">
+                        Perform your enrolled eye movements (looking LEFT, RIGHT, UP, BLINKing, etc.). The vault will unlock only if the exact order matches your recorded biometric password.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Hidden canvas for capturing video frames -->
+    <canvas id="capture-canvas" style="display: none;"></canvas>
+
+    <script src="/static/js/app.js"></script>
+    <script>
+        $(document).ready(() => {
+            if (localStorage.getItem("access_token")) {
+                window.location.href = "/chat";
+            }
+
+            let tempToken = null;
+            let recordedSequence = [];
+            let lastStableState = null;
+            
+            const video = document.getElementById('webcam');
+            const canvas = document.getElementById('capture-canvas');
+            const context = canvas.getContext('2d');
+            const preview = document.getElementById('annotated-preview');
+            
+            let ws = null;
+            let stream = null;
+            let captureInterval = null;
+
+            // Submit Phase 1 credentials
+            $('#login-form-phase1').on('submit', async function(e) {
+                e.preventDefault();
+                const username = $('#username').val().trim();
+                const password = $('#password').val();
+
+                try {
+                    const response = await apiRequest("/api/auth/login-phase1", {
+                        method: "POST",
+                        body: {
+                            username: username,
+                            password: password
+                        }
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        tempToken = data.temp_token;
+                        
+                        // Check if redirecting for enrollment
+                        if (data.status === "pending_eye_enrollment") {
+                            showToast("Eye template not enrolled. Redirecting to setup...", "warning");
+                            localStorage.setItem("temp_token", tempToken);
+                            localStorage.setItem("username", username);
+                            setTimeout(() => { window.location.href = "/enroll"; }, 1500);
+                            return;
+                        }
+                        
+                        showToast("Password verified! Proceeding to eye biometrics.", "success");
+                        
+                        // Switch Cards with sliding effects
+                        $('#login-phase1-card').fadeOut(400, () => {
+                            $('#login-phase2-card').fadeIn(400, () => {
+                                startWebcam();
+                            });
+                        });
+                    } else {
+                        const err = await response.json();
+                        showToast(err.detail || "Authentication failed", "error");
+                    }
+                } catch (error) {
+                    console.error("Login Phase 1 error:", error);
+                    showToast("An error occurred during authentication", "error");
+                }
+            });
+
+            // Gaze tracking WebSocket stream setup
+            async function startWebcam() {
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: { width: 400, height: 300, facingMode: "user" }
+                    });
+                    video.srcObject = stream;
+                    video.play();
+                    
+                    video.onloadedmetadata = () => {
+                        canvas.width = video.videoWidth;
+                        canvas.height = video.videoHeight;
+                        connectWebSocket();
+                    };
+                } catch (error) {
+                    console.error("Webcam access failed:", error);
+                    showToast("Failed to access camera", "error");
+                }
+            }
+
+            function connectWebSocket() {
+                const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const wsUrl = `${wsProtocol}//${window.location.host}/api/eye-enroll/gaze-stream?token=${tempToken}`;
+                
+                ws = new WebSocket(wsUrl);
+
+                ws.onopen = () => {
+                    console.log("Gaze stream WebSocket connected.");
+                    startFrameCapture();
+                };
+
+                ws.onmessage = (event) => {
+                    const data = JSON.parse(event.data);
+                    
+                    if (data.frame) {
+                        preview.src = data.frame;
+                    }
+                    
+                    if (data.gaze) {
+                        handleGazeState(data.gaze);
+                    }
+                };
+
+                ws.onclose = (event) => {
+                    console.log("WebSocket stream closed:", event.code);
+                    stopFrameCapture();
+                };
+
+                ws.onerror = (err) => {
+                    console.error("WebSocket error:", err);
+                };
+            }
+
+            function startFrameCapture() {
+                captureInterval = setInterval(() => {
+                    if (video.readyState === video.HAVE_ENOUGH_DATA && ws && ws.readyState === WebSocket.OPEN) {
+                        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                        const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+                        ws.send(JSON.stringify({ frame: dataUrl }));
+                    }
+                }, 100);
+            }
+
+            function stopFrameCapture() {
+                if (captureInterval) {
+                    clearInterval(captureInterval);
+                    captureInterval = null;
+                }
+            }
+
+            // Capture patterns: Ignore CENTER and duplicate items
+            function handleGazeState(state) {
+                if (recordedSequence.length >= 4) {
+                    return; // Enforce exactly 4 movements maximum
+                }
+
+                if (state === "UNKNOWN" || state === "CENTER" || state === "CENTER_GAZE") {
+                    lastStableState = state;
+                    return;
+                }
+
+                if (state !== lastStableState) {
+                    const lastRecorded = recordedSequence[recordedSequence.length - 1];
+                    if (state !== lastRecorded) {
+                        recordedSequence.push(state);
+                        updateSequenceUI();
+                    }
+                    lastStableState = state;
+                }
+            }
+
+            function updateSequenceUI() {
+                const container = $('#sequence-recorder');
+                if (recordedSequence.length === 0) {
+                    container.html('<span style="color: var(--text-muted); font-style: italic; font-size: 0.9rem;">Perform eye movements to verify...</span>');
+                    $('#verify-biometric-btn').prop('disabled', true);
+                    return;
+                }
+
+                container.empty();
+                recordedSequence.forEach((step) => {
+                    const isBlink = step === 'BLINK';
+                    const badgeClass = isBlink ? 'sequence-badge blink' : 'sequence-badge';
+                    const icon = isBlink ? 'fa-eye-slash' : 'fa-arrow-pointer';
+                    container.append(`
+                        <span class="${badgeClass}">
+                            <i class="fas ${icon}"></i>
+                            ${step}
+                        </span>
+                    `);
+                });
+
+                // Verify button is active once we have a valid pattern (exactly 4)
+                if (recordedSequence.length === 4) {
+                    $('#verify-biometric-btn').prop('disabled', false);
+                } else {
+                    $('#verify-biometric-btn').prop('disabled', true);
+                }
+            }
+
+            $('#clear-seq-btn').on('click', () => {
+                recordedSequence = [];
+                lastStableState = null;
+                updateSequenceUI();
+            });
+
+            // Submit Phase 2 verification
+            $('#verify-biometric-btn').on('click', async () => {
+                if (recordedSequence.length !== 4) {
+                    showToast("Sequence must contain exactly 4 gestures", "error");
+                    return;
+                }
+
+                try {
+                    const response = await apiRequest("/api/auth/login-phase2", {
+                        method: "POST",
+                        body: {
+                            temp_token: tempToken,
+                            eye_sequence: recordedSequence
+                        }
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        
+                        // Save access token
+                        localStorage.setItem("access_token", data.access_token);
+                        localStorage.setItem("username", data.username);
+                        
+                        // Remove temporary credentials
+                        localStorage.removeItem("temp_token");
+                        
+                        showToast("Authentication successful! Vault unlocked.", "success");
+                        
+                        stopCameraAndSocket();
+                        
+                        setTimeout(() => {
+                            window.location.href = "/chat";
+                        }, 1200);
+                    } else {
+                        const err = await response.json();
+                        showToast(err.detail || "Eye verification failed", "error");
+                        // Reset recorded pattern
+                        recordedSequence = [];
+                        updateSequenceUI();
+                    }
+                } catch (error) {
+                    console.error("Login Phase 2 error:", error);
+                    showToast("Biometric verification request error", "error");
+                }
+            });
+
+            function stopCameraAndSocket() {
+                stopFrameCapture();
+                if (ws) ws.close();
+                if (stream) {
+                    stream.getTracks().forEach(track => track.stop());
+                }
+            }
+
+            window.addEventListener('beforeunload', stopCameraAndSocket);
+        });
+    </script>
+</body>
+</html>

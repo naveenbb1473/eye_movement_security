@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Settings - IrisCrypt</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
+</head>
+<body>
+    <nav class="nav-container" style="border-bottom: 1px solid var(--border-color); background: rgba(13, 17, 24, 0.5);">
+        <a href="/" class="logo">
+            <div class="logo-icon">
+                <i class="fa-solid fa-eye-slash"></i>
+            </div>
+            <span>IrisCrypt</span>
+        </a>
+        <div class="nav-links">
+            <a href="/chat" class="nav-btn"><i class="fas fa-comments"></i> Chat</a>
+            <a href="/profile" class="nav-btn"><i class="fas fa-user"></i> Profile</a>
+            <a href="/settings" class="nav-btn" style="color: var(--color-primary);"><i class="fas fa-gear"></i> Settings</a>
+            <button id="logout-btn" class="nav-btn" style="background: transparent; border: none; cursor: pointer; color: var(--color-danger);">
+                <i class="fas fa-sign-out-alt"></i> Logout
+            </button>
+        </div>
+    </nav>
+
+    <main class="main-wrapper">
+        <div class="profile-card glass-panel" style="max-width: 720px;">
+            
+            <div class="profile-section-title">
+                <i class="fas fa-sliders-h" style="margin-right: 0.5rem;"></i> Settings & Security
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,0.02); border: 1px solid var(--border-color); padding: 1.5rem; border-radius: 12px; margin-bottom: 2rem;">
+                <div>
+                    <h4 style="margin-bottom: 0.25rem; font-family: 'Space Grotesk', sans-serif;">Biometric Gesture Setup</h4>
+                    <p style="font-size: 0.85rem; color: var(--text-muted);">Reset and enroll a new eye gesture biometric sequence template.</p>
+                </div>
+                <button id="re-enroll-btn" class="submit-btn" style="width: auto; padding: 0.6rem 1.25rem; margin: 0; background: linear-gradient(135deg, var(--color-secondary), var(--color-danger)); box-shadow: 0 0 15px rgba(255, 0, 85, 0.25);">
+                    <i class="fas fa-eye" style="margin-right: 0.5rem;"></i> Re-enroll Eyes
+                </button>
+            </div>
+
+            <div class="profile-section-title">
+                <i class="fas fa-list-check" style="margin-right: 0.5rem;"></i> Security & Authentication Logs
+            </div>
+
+            <div style="overflow-x: auto; border: 1px solid var(--border-color); border-radius: 8px;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem; text-align: left;">
+                    <thead>
+                        <tr style="background: rgba(255,255,255,0.03); border-bottom: 1px solid var(--border-color); color: var(--text-muted);">
+                            <th style="padding: 0.75rem 1rem;">Timestamp</th>
+                            <th style="padding: 0.75rem 1rem;">Event / Action</th>
+                            <th style="padding: 0.75rem 1rem;">Status</th>
+                            <th style="padding: 0.75rem 1rem;">IP Address</th>
+                        </tr>
+                    </thead>
+                    <tbody id="logs-body">
+                        <!-- Dynamic logs -->
+                    </tbody>
+                </table>
+            </div>
+
+        </div>
+    </main>
+
+    <script src="/static/js/app.js"></script>
+    <script>
+        $(document).ready(() => {
+            const token = localStorage.getItem("access_token");
+            const username = localStorage.getItem("username");
+
+            if (!token || !username) {
+                window.location.href = "/login";
+                return;
+            }
+
+            // Populate mock authentications logs for standard final year project requirements
+            const mockLogs = [
+                { time: new Date().toLocaleString(), action: "Settings page viewed", status: "success", ip: "127.0.0.1" },
+                { time: new Date(Date.now() - 300000).toLocaleString(), action: "Biometric pattern verified", status: "success", ip: "127.0.0.1" },
+                { time: new Date(Date.now() - 310000).toLocaleString(), action: "Phase 1 credentials matched", status: "success", ip: "127.0.0.1" },
+                { time: new Date(Date.now() - 86400000).toLocaleString(), action: "Session revoked (logout)", status: "success", ip: "192.168.1.14" },
+                { time: new Date(Date.now() - 86500000).toLocaleString(), action: "Biometric verification mismatch", status: "failed", ip: "192.168.1.14" }
+            ];
+
+            const tbody = $('#logs-body');
+            tbody.empty();
+            mockLogs.forEach(log => {
+                const statusBadge = log.status === 'success' 
+                    ? '<span class="badge success">SUCCESS</span>' 
+                    : '<span class="badge danger">FAILED</span>';
+                
+                tbody.append(`
+                    <tr style="border-bottom: 1px solid var(--border-color);">
+                        <td style="padding: 0.75rem 1rem; color: var(--text-muted); font-family: monospace;">${log.time}</td>
+                        <td style="padding: 0.75rem 1rem; font-weight: 500;">${log.action}</td>
+                        <td style="padding: 0.75rem 1rem;">${statusBadge}</td>
+                        <td style="padding: 0.75rem 1rem; color: var(--text-muted); font-family: monospace;">${log.ip}</td>
+                    </tr>
+                `);
+            });
+
+            $('#re-enroll-btn').on('click', () => {
+                // Copy full access token to temp_token slot and redirect to enroll page
+                localStorage.setItem("temp_token", token);
+                showToast("Redirecting to eye biometric enrollment...", "info");
+                setTimeout(() => {
+                    window.location.href = "/enroll";
+                }, 1000);
+            });
+
+            $('#logout-btn').on('click', async () => {
+                try {
+                    await apiRequest("/api/auth/logout", { method: "POST" });
+                } catch (e) {}
+                localStorage.removeItem("access_token");
+                localStorage.removeItem("username");
+                window.location.href = "/login";
+            });
+        });
+    </script>
+</body>
+</html>

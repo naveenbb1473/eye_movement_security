@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - IrisCrypt</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
+</head>
+<body>
+    <nav class="nav-container" style="border-bottom: 1px solid var(--border-color); background: rgba(13, 17, 24, 0.5);">
+        <a href="/" class="logo">
+            <div class="logo-icon">
+                <i class="fa-solid fa-eye-slash"></i>
+            </div>
+            <span>IrisCrypt</span>
+        </a>
+        <div class="nav-links">
+            <a href="/chat" class="nav-btn" style="color: var(--color-primary);"><i class="fas fa-comments"></i> Chat</a>
+            <a href="/profile" class="nav-btn"><i class="fas fa-user"></i> Profile</a>
+            <a href="/settings" class="nav-btn"><i class="fas fa-gear"></i> Settings</a>
+            <button id="logout-btn" class="nav-btn" style="background: transparent; border: none; cursor: pointer; color: var(--color-danger);">
+                <i class="fas fa-sign-out-alt"></i> Logout
+            </button>
+        </div>
+    </nav>
+
+    <main class="main-wrapper" style="padding: 1.5rem 0 0 0; align-items: stretch;">
+        <div class="chat-container glass-panel">
+            
+            <!-- Sidebar Contacts List -->
+            <div class="chat-sidebar">
+                <div class="sidebar-header">
+                    <h3>Conversations</h3>
+                    <div class="search-box">
+                        <i class="fas fa-search"></i>
+                        <input type="text" id="contact-search" placeholder="Search contacts...">
+                    </div>
+                </div>
+                <div class="contacts-list" id="contacts-list">
+                    <!-- Dynamic contact list populated by JS -->
+                    <div style="text-align: center; margin-top: 2rem; color: var(--text-muted); font-size: 0.9rem;">
+                        <i class="fas fa-spinner fa-spin" style="display: block; margin-bottom: 0.5rem; font-size: 1.2rem;"></i> Loading contacts...
+                    </div>
+                </div>
+            </div>
+
+            <!-- Chat Main Conversation Window -->
+            <div class="chat-main" id="chat-main">
+                
+                <!-- Empty State (Shown when no contact is selected) -->
+                <div class="chat-empty-state" id="chat-empty-state">
+                    <i class="fas fa-eye-slash"></i>
+                    <h3>Welcome to IrisCrypt</h3>
+                    <p>Select a contact from the sidebar to establish a secure, end-to-end encrypted messaging tunnel.</p>
+                </div>
+
+                <!-- Chat Room (Hidden by default) -->
+                <div id="chat-room" style="display: none; flex-direction: column; flex: 1; height: 100%;">
+                    
+                    <!-- Chat Header -->
+                    <div class="chat-header">
+                        <div class="chat-header-user">
+                            <div class="contact-avatar" id="active-avatar">?</div>
+                            <div>
+                                <div class="chat-header-name" id="active-contact-name">Username</div>
+                                <div class="chat-header-status" id="active-contact-status">offline</div>
+                            </div>
+                        </div>
+                        <div class="chat-header-actions">
+                            <div class="search-box" style="margin-right: 0.5rem; width: 200px;">
+                                <i class="fas fa-filter"></i>
+                                <input type="text" id="message-search" placeholder="Search in chat..." style="padding-top: 0.4rem; padding-bottom: 0.4rem; font-size: 0.8rem; border-radius: 16px;">
+                            </div>
+                            <div class="header-action-btn" title="End-to-End Encrypted Tunnel Active" style="color: var(--color-success); background: rgba(57, 255, 20, 0.05); border: 1px solid rgba(57, 255, 20, 0.2);">
+                                <i class="fas fa-lock"></i>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Chat Messages List Area -->
+                    <div class="messages-area" id="messages-area">
+                        <!-- Dynamic message bubbles -->
+                    </div>
+
+                    <!-- Typing Indicator -->
+                    <div id="typing-indicator" class="typing-indicator-bubble" style="display: none; margin-left: 1.5rem; margin-bottom: 0.5rem;">
+                        <span class="typing-dot"></span>
+                        <span class="typing-dot"></span>
+                        <span class="typing-dot"></span>
+                    </div>
+
+                    <!-- Chat Input Area -->
+                    <div class="chat-input-area">
+                        <form class="chat-input-form" id="chat-form">
+                            <div class="chat-input-wrapper">
+                                <input type="text" id="chat-message-input" class="chat-input-field" placeholder="Type a secure message..." autocomplete="off" required>
+                            </div>
+                            <button type="submit" class="send-message-btn" id="send-btn">
+                                <i class="fas fa-paper-plane"></i>
+                            </button>
+                        </form>
+                    </div>
+
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <script src="/static/js/app.js"></script>
+    <script>
+        $(document).ready(() => {
+            const token = localStorage.getItem("access_token");
+            const username = localStorage.getItem("username");
+            let privateKey = username ? localStorage.getItem(`private_key_${username}`) : null;
+            if (username && !privateKey && localStorage.getItem("private_key")) {
+                privateKey = localStorage.getItem("private_key");
+                localStorage.setItem(`private_key_${username}`, privateKey);
+            }
+
+            if (!token || !username || !privateKey) {
+                showToast("Access denied. Please login first.", "error");
+                setTimeout(() => { window.location.href = "/login"; }, 1000);
+                return;
+            }
+
+            let contacts = [];
+            let activeContact = null; // Currently selected user object
+            let activeContactPublicKey = null;
+            let myPublicKey = null; // Loaded on start
+            let ws = null;
+            let typingTimeout = null;
+            let isTypingState = false;
+
+            // Load own user details to retrieve Public Key
+            async function loadMyPublicKey() {
+                try {
+                    const res = await apiRequest(`/api/auth/users/${username}/public-key`);
+                    if (res.ok) {
+                        const data = await res.json();
+                        myPublicKey = data.public_key;
+                    }
+                } catch (e) {
+                    console.error("Failed to load own public key:", e);
+                }
+            }
+
+            // Load Contacts
+            async function loadContacts() {
+                try {
+                    const response = await apiRequest("/api/auth/users");
+                    if (response.ok) {
+                        contacts = await response.json();
+                        // Initialize contacts online state as offline initially (will update via WS status_updates)
+                        contacts.forEach(c => c.status = "offline");
+                        renderContactsList();
+                    } else {
+                        showToast("Failed to fetch contact directory", "error");
+                    }
+                } catch (error) {
+                    console.error("Error loading contacts:", error);
+                }
+            }
+
+            function renderContactsList() {
+                const list = $('#contacts-list');
+                list.empty();
+                
+                const searchQuery = $('#contact-search').val().toLowerCase().trim();
+                const filtered = contacts.filter(c => c.username.toLowerCase().includes(searchQuery));
+
+                if (filtered.length === 0) {
+                    list.html('<div style="text-align: center; margin-top: 2rem; color: var(--text-muted); font-size: 0.95rem;">No contacts found.</div>');
+                    return;
+                }
+
+                filtered.forEach(c => {
+                    const initials = c.username.substring(0, 2).toUpperCase();
+                    const activeClass = activeContact && activeContact.id === c.id ? 'active' : '';
+                    const onlineClass = c.status === 'online' ? 'online' : '';
+                    
+                    list.append(`
+                        <div class="contact-item ${activeClass}" data-id="${c.id}">
+                            <div class="contact-avatar">${initials}<span class="status-badge ${onlineClass}" id="badge-${c.id}"></span></div>
+                            <div class="contact-info">
+                                <div class="contact-name-wrapper">
+                                    <span class="contact-name">${c.username}</span>
+                                    <span class="contact-time" id="time-${c.id}"></span>
+                                </div>
+                                <div class="contact-last-msg" id="last-msg-${c.id}">End-to-End Encrypted Tunnel</div>
+                            </div>
+                        </div>
+                    `);
+                });
+
+                // Attach click event
+                $('.contact-item').on('click', function() {
+                    const id = parseInt($(this).data('id'));
+                    const contact = contacts.find(c => c.id === id);
+                    if (contact) {
+                        selectContact(contact);
+                    }
+                });
+            }
+
+            async function selectContact(contact) {
+                activeContact = contact;
+                
+                // Highlight contact in list
+                $('.contact-item').removeClass('active');
+                $(`.contact-item[data-id="${contact.id}"]`).addClass('active');
+
+                // Update Chat Room Header
+                $('#active-avatar').text(contact.username.substring(0, 2).toUpperCase());
+                $('#active-contact-name').text(contact.username);
+                
+                const onlineClass = contact.status === 'online' ? 'online' : '';
+                $('#active-contact-status').text(contact.status).attr('class', `chat-header-status ${onlineClass}`);
+                
+                // Hide empty state, show chat room
+                $('#chat-empty-state').hide();
+                $('#chat-room').css('display', 'flex');
+
+                // Load active contact's public key from server
+                try {
+                    const res = await apiRequest(`/api/auth/users/${contact.username}/public-key`);
+                    if (res.ok) {
+                        const data = await res.json();
+                        activeContactPublicKey = data.public_key;
+                    } else {
+                        showToast("Could not retrieve contact public key", "error");
+                        return;
+                    }
+                } catch (e) {
+                    return;
+                }
+
+                // Load Chat History
+                await loadChatHistory(contact.id);
+
+                // Send Read Receipt via socket for any unread messages from this sender
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({
+                        type: "read_receipt",
+                        sender_id: contact.id
+                    }));
+                }
+            }
+
+            async function loadChatHistory(contactId) {
+                const msgArea = $('#messages-area');
+                msgArea.html('<div style="text-align: center; margin-top: 4rem; color: var(--text-muted);"><i class="fas fa-spinner fa-spin" style="font-size: 1.5rem; display: block; margin-bottom: 0.5rem;"></i> Decrypting chat history...</div>');
+                
+                try {
+                    const response = await apiRequest(`/api/chat/history/${contactId}`);
+                    if (response.ok) {
+                        const messages = await response.json();
+                        msgArea.empty();
+                        
+                        if (messages.length === 0) {
+                            msgArea.html('<div class="encrypted-badge"><i class="fas fa-shield-halved"></i> E2EE Channel established. Stored history is empty.</div>');
+                            return;
+                        }
+
+                        // Render Decrypted Messages
+                        for (let msg of messages) {
+                            await appendMessageBubble(msg);
+                        }
+                        
+                        scrollToBottom();
+                    }
+                } catch (error) {
+                    console.error("History fetch error:", error);
+                    msgArea.html('<div style="text-align: center; margin-top: 4rem; color: var(--color-danger);">Error loading history.</div>');
+                }
+            }
+
+            async function appendMessageBubble(msg, prepend = false) {
+                const msgArea = $('#messages-area');
+                const isSent = msg.sender_id !== activeContact.id;
+                
+                // Decrypt message content client-side
+                const decryptedText = await decryptMessageForChat(
+                    privateKey, 
+                    msg.encrypted_message, 
+                    msg.encrypted_aes_key, 
+                    isSent
+                );
+
+                const bubbleClass = isSent ? 'sent' : 'received';
+                const timeStr = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                
+                // Setup checkmarks for sent messages
+                let statusIcon = '';
+                if (isSent) {
+                    if (msg.status === 'sent') {
+                        statusIcon = '<i class="fas fa-check" title="Sent"></i>';
+                    } else if (msg.status === 'delivered') {
+                        statusIcon = '<i class="fas fa-check-double delivered" title="Delivered"></i>';
+                    } else if (msg.status === 'read') {
+                        statusIcon = '<i class="fas fa-check-double read" title="Read"></i>';
+                    }
+                }
+
+                const bubbleHtml = $(`
+                    <div class="message-bubble-wrapper ${bubbleClass}" data-msg-id="${msg.id}" data-text="${decryptedText.toLowerCase()}">
+                        <div class="message-bubble">
+                            ${escapeHtml(decryptedText)}
+                        </div>
+                        <div class="message-info-meta">
+                            <span>${timeStr}</span>
+                            ${statusIcon}
+                        </div>
+                    </div>
+                `);
+
+                if (prepend) {
+                    msgArea.prepend(bubbleHtml);
+                } else {
+                    // Check if it's the first actual message (removes establishing E2EE text)
+                    if (msgArea.find('.encrypted-badge').length && msgArea.children().length === 1) {
+                        msgArea.empty();
+                    }
+                    msgArea.append(bubbleHtml);
+                }
+            }
+
+            // Chat WebSocket connection setup
+            function connectChatWS() {
+                const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const wsUrl = `${wsProtocol}//${window.location.host}/api/chat/ws?token=${token}`;
+                
+                ws = new WebSocket(wsUrl);
+
+                ws.onopen = () => {
+                    console.log("Chat WebSocket connected.");
+                };
+
+                ws.onmessage = async (event) => {
+                    const data = JSON.parse(event.data);
+                    
+                    if (data.type === "message") {
+                        // Received message
+                        // Check if it belongs to active chat
+                        if (activeContact && data.sender_id === activeContact.id) {
+                            await appendMessageBubble(data);
+                            scrollToBottom();
+                            
+                            // Send read receipt
+                            ws.send(JSON.stringify({
+                                type: "read_receipt",
+                                sender_id: activeContact.id
+                            }));
+                        } else {
+                            // Message is from another user, update contact last message notification
+                            const sender = contacts.find(c => c.id === data.sender_id);
+                            if (sender) {
+                                showToast(`New E2EE message from ${sender.username}`, "info");
+                                const lastMsgEl = $(`#last-msg-${sender.id}`);
+                                lastMsgEl.text("Unread Message").css("font-weight", "700");
+                            }
+                        }
+                    } 
+                    else if (data.type === "status_update") {
+                        if (data.user_id !== undefined && data.status) {
+                            // User online/offline update
+                            const contact = contacts.find(c => c.id === data.user_id);
+                            if (contact) {
+                                contact.status = data.status;
+                                // Update badge in list
+                                const badge = $(`#badge-${contact.id}`);
+                                if (data.status === 'online') {
+                                    badge.addClass('online');
+                                } else {
+                                    badge.removeClass('online');
+                                }
+                                
+                                // Update active header status if active
+                                if (activeContact && activeContact.id === contact.id) {
+                                    $('#active-contact-status')
+                                        .text(data.status)
+                                        .attr('class', `chat-header-status ${data.status === 'online' ? 'online' : ''}`);
+                                }
+                            }
+                        } 
+                        else if (data.message_id !== undefined && data.status) {
+                            // Message delivery status update (sent -> delivered)
+                            const bubble = $(`.message-bubble-wrapper[data-msg-id="${data.message_id}"]`);
+                            if (bubble.length) {
+                                const meta = bubble.find('.message-info-meta');
+                                meta.find('i').remove();
+                                if (data.status === 'delivered') {
+                                    meta.append('<i class="fas fa-check-double delivered" title="Delivered"></i>');
+                                }
+                            }
+                        }
+                    } 
+                    else if (data.type === "read_receipt") {
+                        // All unread messages sent by me to reader_id have been read
+                        if (activeContact && data.reader_id === activeContact.id) {
+                            $('.message-bubble-wrapper.sent').each(function() {
+                                const meta = $(this).find('.message-info-meta');
+                                meta.find('i').remove();
+                                meta.append('<i class="fas fa-check-double read" title="Read"></i>');
+                            });
+                        }
+                    } 
+                    else if (data.type === "typing") {
+                        if (activeContact && data.sender_id === activeContact.id) {
+                            if (data.is_typing) {
+                                $('#typing-indicator').fadeIn();
+                                scrollToBottom();
+                            } else {
+                                $('#typing-indicator').fadeOut();
+                            }
+                        } else {
+                            // Update sidebar subtext to typing
+                            const sender = contacts.find(c => c.id === data.sender_id);
+                            if (sender) {
+                                const lastMsgEl = $(`#last-msg-${sender.id}`);
+                                if (data.is_typing) {
+                                    lastMsgEl.addClass('typing').text("typing...");
+                                } else {
+                                    lastMsgEl.removeClass('typing').text("End-to-End Encrypted Tunnel");
+                                }
+                            }
+                        }
+                    }
+                };
+
+                ws.onclose = () => {
+                    console.log("Chat WebSocket disconnected. Reconnecting...");
+                    setTimeout(connectChatWS, 2000); // Auto-reconnect
+                };
+
+                ws.onerror = (err) => {
+                    console.error("Socket error:", err);
+                };
+            }
+
+            // Send message form submission
+            $('#chat-form').on('submit', async function(e) {
+                e.preventDefault();
+                if (!activeContact || !activeContactPublicKey) return;
+
+                const input = $('#chat-message-input');
+                const messageText = input.val().trim();
+                if (!messageText) return;
+
+                input.val(''); // Clear input
+                
+                // Cancel typing indicator
+                sendTypingStatus(false);
+
+                try {
+                    // Encrypt Message Client-Side (Zero-Knowledge E2EE)
+                    const encryptedData = await encryptMessageForChat(
+                        activeContactPublicKey,
+                        myPublicKey,
+                        messageText
+                    );
+
+                    // Send to WS
+                    if (ws && ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({
+                            type: "message",
+                            receiver_id: activeContact.id,
+                            encrypted_message: encryptedData.encrypted_message,
+                            encrypted_aes_key: encryptedData.encrypted_aes_key
+                        }));
+
+                        // Append temporarily as sent message bubble
+                        const tempMsg = {
+                            id: Date.now(), // Temp id
+                            sender_id: 0, // Signifies current user
+                            encrypted_message: encryptedData.encrypted_message,
+                            encrypted_aes_key: encryptedData.encrypted_aes_key,
+                            timestamp: new Date().toISOString(),
+                            status: 'sent'
+                        };
+                        
+                        await appendMessageBubble(tempMsg);
+                        scrollToBottom();
+                    } else {
+                        showToast("Failed to send message: WebSocket offline", "error");
+                    }
+                } catch (error) {
+                    console.error("Send message error:", error);
+                    showToast("Encryption/Send error occurred", "error");
+                }
+            });
+
+            // Typing indicators listener
+            $('#chat-message-input').on('input', () => {
+                sendTypingStatus(true);
+                
+                clearTimeout(typingTimeout);
+                typingTimeout = setTimeout(() => {
+                    sendTypingStatus(false);
+                }, 1500); // Typist stopped for 1.5s
+            });
+
+            function sendTypingStatus(isTyping) {
+                if (!activeContact || !ws || ws.readyState !== WebSocket.OPEN) return;
+                if (isTypingState === isTyping) return; // Ignore redundancy
+
+                isTypingState = isTyping;
+                ws.send(JSON.stringify({
+                    type: "typing",
+                    receiver_id: activeContact.id,
+                    is_typing: isTyping
+                }));
+            }
+
+            // Sidebar contact search
+            $('#contact-search').on('input', renderContactsList);
+
+            // Message content filter search (performed client-side locally!)
+            $('#message-search').on('input', function() {
+                const query = $(this).val().toLowerCase().trim();
+                if (!query) {
+                    $('.message-bubble-wrapper').show();
+                    return;
+                }
+                
+                $('.message-bubble-wrapper').each(function() {
+                    const text = $(this).data('text') || '';
+                    if (text.includes(query)) {
+                        $(this).show();
+                    } else {
+                        $(this).hide();
+                    }
+                });
+            });
+
+            // Logout execution
+            $('#logout-btn').on('click', async () => {
+                try {
+                    await apiRequest("/api/auth/logout", { method: "POST" });
+                } catch (e) {}
+                
+                localStorage.removeItem("access_token");
+                localStorage.removeItem("username");
+                // Note: Keep private key stored for convenience, user can backup/export on Profile page
+                window.location.href = "/login";
+            });
+
+            function scrollToBottom() {
+                const area = document.getElementById('messages-area');
+                area.scrollTop = area.scrollHeight;
+            }
+
+            function escapeHtml(text) {
+                return text
+                    .replace(/&/g, "&amp;")
+                    .replace(/</g, "&lt;")
+                    .replace(/>/g, "&gt;")
+                    .replace(/"/g, "&quot;")
+                    .replace(/'/g, "&#039;");
+            }
+
+            // Init executions
+            loadMyPublicKey().then(() => {
+                loadContacts();
+                connectChatWS();
+            });
+        });
+    </script>
+</body>
+</html>

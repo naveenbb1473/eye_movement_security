@@ -1,0 +1,16 @@
+fastapi>=0.100.0
+uvicorn>=0.22.0
+sqlalchemy>=2.0.0
+websockets>=11.0.0
+passlib[bcrypt]>=1.7.4
+pyjwt[crypto]>=2.7.0
+cryptography>=40.0.0
+mediapipe==0.10.14
+numpy>=1.24.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+python-multipart>=0.0.6
+pytest>=7.3.1
+pytest-asyncio>=0.21.0
+httpx>=0.24.1
+email-validator>=2.0.0
